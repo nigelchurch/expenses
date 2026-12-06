@@ -187,6 +187,8 @@ def check():
         ctx = p.chromium.launch_persistent_context(prof, channel="msedge", headless=True,
                                                    viewport={"width": 411, "height": 960}, device_scale_factor=2,
                                                    permissions=["clipboard-read", "clipboard-write"])
+        # The checks are written around November 2026: pin the pages' clock there (time still runs)
+        ctx.clock.install(time=datetime.datetime(2026, 11, 28, 15, 0))
         ctx.route(f"{MOCK}/**", mock.handle)
         fx_rates = {"THB": 1, "GBP": 0.0225, "MYR": 0.12, "KES": 3.8, "EUR": 0.027, "USD": 0.0294, "AUD": 0.044, "JPY": 4.4, "ZAR": 0.5,
                     "SGD": 0.039, "HKD": 0.23, "TWD": 0.93, "CHF": 0.026}
@@ -478,6 +480,9 @@ def check():
         cdp = ctx.new_cdp_session(page)
         inst = cdp.send("Page.getInstallabilityErrors")["installabilityErrors"]
         rec("installable", not inst, str(inst))
+        man = cdp.send("Page.getAppManifest")
+        orient = json.loads(man.get("data") or "{}").get("orientation")
+        rec("manifest locks portrait", orient == "portrait" and not man.get("errors"), f"{orient} {man.get('errors')}")
         swv = re.search(r"VERSION = '([^']+)'", (ROOT / "sw.js").read_text(encoding="utf-8")).group(1)
         page.click("#menu-btn")
         page.wait_for_function(f"document.querySelector('#app-ver').textContent === '{swv}'", timeout=5000)
