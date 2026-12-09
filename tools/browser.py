@@ -365,10 +365,13 @@ def check():
             m = document.querySelector('#b-list .b-today').getBoundingClientRect();
             return [m.top < t.top, m.bottom > t.bottom, Math.round((m.left + m.width / 2 - t.left) / t.width * 100)]; })()""")
         rec("marker crosses the bar, a little above and below", mk[0] and mk[1] and mk[2] == 93, str(mk))
+        tot = page.text_content("#b-total"); tpct = re.search(r"\((\d+)%\)", tot).group(1)
+        allbar = page.evaluate("[document.querySelector('#b-all .b-fill')?.style.width, document.querySelector('#b-all .b-today')?.style.left, !!document.querySelector('#b-list #b-all, #b-list .b-all')]")
+        rec("total bar above the categories, own box, with marker", allbar[0] == f"{tpct}%" and allbar[1] == "93.33%" and not allbar[2], f"{allbar} total {tpct}%")
         page.screenshot(path=str(SHOTS / "09-budget.png"), full_page=True)
         page.click("#b-prev")
         rec("budget month back to October", page.text_content("#b-month") == "October 2026")
-        rec("no month marker on a past month", page.locator("#b-list .b-today").count() == 0)
+        rec("no month marker on a past month", page.locator("#page-budget .b-today").count() == 0 and page.locator("#b-all .b-fill").count() == 1)
         page.click("#b-next")
         # tap a category: its line items for that month, editable
         page.click("#b-list .b-row:first-child")

@@ -520,6 +520,8 @@ function shiftMonth(iso, n) {
   const d = new Date(y, m - 1 + n, 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
 }
+const barState = (spent, budget) => (spent > budget ? 'over' : pctOf(spent, budget) >= 80 ? 'warn' : '');
+const barHtml = (pct, marker) => `<div class="b-track"><div class="b-fill" style="width:${Math.max(0, Math.min(pct, 100))}%"></div>${marker}</div>`;
 function renderBudget() {
   const used = spending()[budgetMonth] || {};
   $('#b-month').textContent = fmtMonthHeading(budgetMonth);
@@ -533,16 +535,18 @@ function renderBudget() {
     const budget = budgetFor(cat, budgetMonth), spent = used[cat] || 0, pct = pctOf(spent, budget);
     totSpent += spent; totBudget += budget;
     const over = spent > budget;
-    const state = over ? 'over' : pct >= 80 ? 'warn' : '';
+    const state = barState(spent, budget);
     const left = budget - spent;
     html += `<div class="b-row ${state}" data-cat="${esc(cat)}" role="button" tabindex="0" title="${esc(cat)}: ${fmtAmount(spent, 0)} of ${fmtAmount(budget, 0)}">
       <div class="b-top"><span>${esc(cat)}</span><span class="b-pct">${over ? '▲ ' : ''}${pct}%</span></div>
-      <div class="b-track"><div class="b-fill" style="width:${Math.max(0, Math.min(pct, 100))}%"></div>${marker}</div>
+      ${barHtml(pct, marker)}
       <div class="b-sub">${amtHtml(spent, 0)} of ${fmtAmount(budget, 0)} · ${left >= 0 ? `${fmtAmount(left, 0)} left` : `over by ${fmtAmount(-left, 0)}`}</div>
     </div>`;
   }
   $('#b-list').innerHTML = html;
   $('#b-total').textContent = `${fmtAmount(totSpent, 0)} of ${fmtAmount(totBudget, 0)} (${pctOf(totSpent, totBudget)}%)`;
+  // All budgeted categories together: same bar, in its own box above the categories
+  $('#b-all').innerHTML = `<div class="b-row ${barState(totSpent, totBudget)}">${barHtml(pctOf(totSpent, totBudget), marker)}</div>`;
   const others = Object.entries(used).filter(([c]) => !CFG.BUDGETS[c]);
   $('#b-other').innerHTML = others.length
     ? `<h3>No budget set</h3><div class="b-others">${others.map(([c, v]) => `<div class="b-orow" data-cat="${esc(c)}" role="button" tabindex="0">

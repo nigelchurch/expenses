@@ -188,6 +188,8 @@ button.danger { color: var(--error); border-color: var(--error); }
 .b-nav .icon-btn:disabled { color: var(--muted); }
 .b-total { text-align: center; color: var(--muted); font-size: 14px; margin: 4px 0 12px; }
 #b-list { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 4px 14px; }
+.b-all { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 6px 14px; margin-bottom: 12px; }
+.b-all .b-row { padding: 4px 0; }
 .b-row { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .b-row:last-child { border-bottom: none; }
 .b-top { display: flex; justify-content: space-between; gap: 8px; font-weight: 500; }
