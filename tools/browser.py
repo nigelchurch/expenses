@@ -735,7 +735,7 @@ def check():
 
         # Back button: one back = one step back; at the first step a hint, and the next back leaves the app
         shown = lambda: page.evaluate("currentPage")
-        back = lambda: (page.go_back(), page.wait_for_timeout(250))
+        back = lambda: (page.go_back(), page.wait_for_timeout(2100))  # > 2 s apart: not a double back
         page.click(".tabs button[data-page=budget]")
         page.click("#b-list .b-row:first-child")
         back()
@@ -761,18 +761,27 @@ def check():
         p2 = ctx.new_page(); p2.set_viewport_size({"width": 411, "height": 960})
         p2.goto(app_url); p2.wait_for_selector("#app:not([hidden])")
         shown2 = lambda: p2.evaluate("currentPage")
-        back2 = lambda: (p2.go_back(), p2.wait_for_timeout(250))
+        back2 = lambda: (p2.go_back(), p2.wait_for_timeout(2100))
         first = shown2()
         p2.click(".tabs button[data-page=history]")
         back2()
         rec("back returns to the first page", shown2() == first, f"{shown2()} vs {first}")
-        back2()
+        p2.go_back(); p2.wait_for_timeout(300)
         rec("at the first page: 'press back again' hint, app still open", p2.is_visible("#back-hint") and p2.is_visible("#app"))
         p2.screenshot(path=str(SHOTS / "19-back-hint.png"))
         p2.evaluate("window.__stillHere = true")
         p2.go_back(); p2.wait_for_timeout(500)
         rec("the next back leaves the app", p2.url == "about:blank", p2.url)
         p2.close()
+        # deep in the app: one back = one step, two quick backs close it
+        p3 = ctx.new_page(); p3.set_viewport_size({"width": 411, "height": 960})
+        p3.goto(app_url); p3.wait_for_selector("#app:not([hidden])")
+        p3.click(".tabs button[data-page=budget]"); p3.click("#b-list .b-row:first-child"); p3.click(".tabs button[data-page=filter]")
+        p3.go_back(); p3.wait_for_timeout(300)
+        rec("deep: one back = one step (Filter -> category list)", p3.evaluate("currentPage") == "catmonth", p3.evaluate("currentPage"))
+        p3.go_back(); p3.wait_for_timeout(800)
+        rec("deep: two quick backs close the app", p3.url == "about:blank", p3.url)
+        p3.close()
         page.click("#menu-btn"); page.click("#menu button[data-action=logout]")
         page.wait_for_selector("#login:not([hidden])")
 

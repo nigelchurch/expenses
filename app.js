@@ -248,24 +248,29 @@ function showApp() {
   updateBanner();
   updateNet();
   showPage(currentPage);
-  history.replaceState({ page: currentPage, root: true }, '');
+  history.replaceState({ page: currentPage, root: true, idx: 0 }, '');
   armOnNextTap();
   sync();
 }
 /* ---------- Back button ----------
    One back = one step back. Each page, menu, dialog or tick-list opened by a tap adds a browser history step,
    so back closes it or returns to the previous page. Steps are only ever added during a tap, because Chrome
-   skips steps added without one. At the first step back shows "Press back again to close"; the next back closes. */
-let exitTimer = null, ignorePops = 0;
+   skips steps added without one. Two backs within 2 s close the app from anywhere (each step knows its depth,
+   idx, so the second back jumps past the first step). At the first step back shows "Press back again to close". */
+let exitTimer = null, ignorePops = 0, lastBack = 0, exiting = false, buttonBack = false;
+const QUICK_BACK_MS = 2000;
+const stepIdx = () => history.state?.idx ?? 0;
+const pushStep = st => history.pushState({ ...st, idx: stepIdx() + 1 }, '');
+const replaceStep = st => history.replaceState({ ...st, idx: stepIdx() }, '');
 function hideBackHint() { clearTimeout(exitTimer); exitTimer = null; $('#back-hint').hidden = true; }
 // The first tap after opening (or after the hint) adds the step that catches the first back
 function armOnNextTap() {
-  const arm = () => { hideBackHint(); if (!$('#app').hidden && history.state?.root) history.pushState({ page: currentPage }, ''); };
+  const arm = () => { hideBackHint(); if (!$('#app').hidden && history.state?.root) pushStep({ page: currentPage }); };
   for (const ev of ['click', 'keydown']) document.addEventListener(ev, arm, { once: true, capture: true });
 }
 function overlayOpened(id) {
   const st = { page: currentPage, overlay: id };
-  if (history.state?.overlay) history.replaceState(st, ''); else history.pushState(st, '');
+  if (history.state?.overlay) replaceStep(st); else pushStep(st);
 }
 // Closed by a tap rather than by back: take its history step away again
 function overlayClosed(id) {
@@ -273,15 +278,24 @@ function overlayClosed(id) {
 }
 function closeMenu() { if (!$('#menu').hidden) { $('#menu').hidden = true; overlayClosed('menu'); } }
 function goBack(fallback) {
-  if (history.state?.page && !history.state.root && !history.state.overlay) history.back(); else showPage(fallback);
+  if (history.state?.page && !history.state.root && !history.state.overlay) { buttonBack = true; history.back(); } else showPage(fallback);
 }
 function onBack(e) {
   if (ignorePops) { ignorePops--; return; }
-  if ($('#app').hidden) return; // sign-in screen: back behaves normally
+  if (exiting || $('#app').hidden) return; // sign-in screen: back behaves normally
+  const st = e.state || {};
+  const byButton = buttonBack; // an in-app "< Budget" button, not the phone's back: doesn't count towards a double back
+  buttonBack = false;
+  if (!byButton && Date.now() - lastBack < QUICK_BACK_MS && st.idx != null) { // second quick back: leave the app
+    exiting = true;
+    setTimeout(() => { exiting = false; }, 1500);
+    history.go(-(st.idx + 1));
+    return;
+  }
+  if (!byButton) lastBack = Date.now();
   $$('dialog[open]').forEach(d => d.close());
   $('#menu').hidden = true;
   $$('details.ms[open]').forEach(d => { d.open = false; });
-  const st = e.state || {};
   if (st.page && st.page !== currentPage) showPage(st.page, true);
   if (st.root) { // nothing left to go back to
     $('#back-hint').hidden = false;
@@ -292,7 +306,7 @@ function onBack(e) {
 function showPage(page, fromHistory = false) {
   if (!fromHistory && page !== currentPage && !$('#app').hidden) {
     const st = { page };
-    if (history.state?.overlay) history.replaceState(st, ''); else history.pushState(st, '');
+    if (history.state?.overlay) replaceStep(st); else pushStep(st);
   }
   currentPage = page;
   for (const p of ['add', 'history', 'filter', 'budget', 'budgets', 'kitty', 'catmonth', 'import']) $(`#page-${p}`).hidden = p !== page;
