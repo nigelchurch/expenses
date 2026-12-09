@@ -114,6 +114,12 @@ button:disabled { opacity: .5; cursor: default; }
 main { flex: 1; width: 100%; max-width: 760px; margin: 0 auto; padding: 12px 16px 96px;
   position: relative; touch-action: pan-y; /* sideways swipes are handled by the app */ }
 #app { overflow-x: clip; } /* hide pages while they slide */
+.back-hint {
+  position: fixed; left: 50%; transform: translateX(-50%); z-index: 30;
+  bottom: calc(76px + env(safe-area-inset-bottom)); padding: 10px 16px; border-radius: 20px;
+  background: var(--text); color: var(--bg); font-size: 14px; font-weight: 500; white-space: nowrap;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .4); pointer-events: none;
+}
 .tabs {
   position: fixed; bottom: 0; left: 0; right: 0; z-index: 5;
   display: grid; grid-template-columns: repeat(4, 1fr);

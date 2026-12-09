@@ -248,9 +248,52 @@ function showApp() {
   updateBanner();
   updateNet();
   showPage(currentPage);
+  history.replaceState({ page: currentPage, root: true }, '');
+  armOnNextTap();
   sync();
 }
-function showPage(page) {
+/* ---------- Back button ----------
+   One back = one step back. Each page, menu, dialog or tick-list opened by a tap adds a browser history step,
+   so back closes it or returns to the previous page. Steps are only ever added during a tap, because Chrome
+   skips steps added without one. At the first step back shows "Press back again to close"; the next back closes. */
+let exitTimer = null, ignorePops = 0;
+function hideBackHint() { clearTimeout(exitTimer); exitTimer = null; $('#back-hint').hidden = true; }
+// The first tap after opening (or after the hint) adds the step that catches the first back
+function armOnNextTap() {
+  const arm = () => { hideBackHint(); if (!$('#app').hidden && history.state?.root) history.pushState({ page: currentPage }, ''); };
+  for (const ev of ['click', 'keydown']) document.addEventListener(ev, arm, { once: true, capture: true });
+}
+function overlayOpened(id) {
+  const st = { page: currentPage, overlay: id };
+  if (history.state?.overlay) history.replaceState(st, ''); else history.pushState(st, '');
+}
+// Closed by a tap rather than by back: take its history step away again
+function overlayClosed(id) {
+  if (history.state?.overlay === id) { ignorePops++; history.back(); }
+}
+function closeMenu() { if (!$('#menu').hidden) { $('#menu').hidden = true; overlayClosed('menu'); } }
+function goBack(fallback) {
+  if (history.state?.page && !history.state.root && !history.state.overlay) history.back(); else showPage(fallback);
+}
+function onBack(e) {
+  if (ignorePops) { ignorePops--; return; }
+  if ($('#app').hidden) return; // sign-in screen: back behaves normally
+  $$('dialog[open]').forEach(d => d.close());
+  $('#menu').hidden = true;
+  $$('details.ms[open]').forEach(d => { d.open = false; });
+  const st = e.state || {};
+  if (st.page && st.page !== currentPage) showPage(st.page, true);
+  if (st.root) { // nothing left to go back to
+    $('#back-hint').hidden = false;
+    exitTimer = setTimeout(hideBackHint, 2000);
+    armOnNextTap();
+  }
+}
+function showPage(page, fromHistory = false) {
+  if (!fromHistory && page !== currentPage && !$('#app').hidden) {
+    const st = { page };
+    if (history.state?.overlay) history.replaceState(st, ''); else history.pushState(st, '');
+  }
   currentPage = page;
   for (const p of ['add', 'history', 'filter', 'budget', 'budgets', 'kitty', 'catmonth', 'import']) $(`#page-${p}`).hidden = p !== page;
   $$('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.page === page));
@@ -636,6 +679,7 @@ function openTransfer() {
   $('#t-note').value = '';
   $('#t-msg').textContent = '';
   $('#kitty-dlg').showModal();
+  overlayOpened('kitty-dlg');
 }
 async function saveTransfer() {
   const amount = parseAmount($('#t-amount').value);
@@ -981,6 +1025,7 @@ function openEditor(key) {
   $('#e-comment').value = r.comment || '';
   $('#e-msg').textContent = r.pending ? 'Not uploaded yet — changes stay on this phone until it uploads.' : '';
   $('#edit-dlg').showModal();
+  overlayOpened('edit-dlg');
 }
 async function saveEdit(del = false) {
   const r = editing;
@@ -1113,15 +1158,20 @@ function init() {
   });
 
   $$('.tabs button').forEach(b => b.addEventListener('click', () => showPage(b.dataset.page)));
-  $('#menu-btn').addEventListener('click', e => { e.stopPropagation(); $('#menu').hidden = !$('#menu').hidden; showVersion(); });
-  document.addEventListener('click', e => { if (!$('#menu').contains(e.target)) $('#menu').hidden = true; });
+  $('#menu-btn').addEventListener('click', e => {
+    e.stopPropagation();
+    if ($('#menu').hidden) { $('#menu').hidden = false; overlayOpened('menu'); } else closeMenu();
+    showVersion();
+  });
+  document.addEventListener('click', e => { if (!$('#menu').contains(e.target)) closeMenu(); });
+  for (const id of ['edit-dlg', 'kitty-dlg']) $(`#${id}`).addEventListener('close', () => overlayClosed(id));
   $('#menu').addEventListener('click', e => {
     const a = e.target.closest('button')?.dataset.action;
     if (a === 'import') showPage('import');
     if (a === 'budgets') { openBudgetCat = null; showPage('budgets'); }
     if (a === 'transfer') { $('#menu').hidden = true; openTransfer(); }
     if (a === 'update') updateApp();
-    if (a === 'refresh') { $('#menu').hidden = true; sync({ quiet: false }); }
+    if (a === 'refresh') { closeMenu(); sync({ quiet: false }); }
     if (a === 'logout') {
       if (outbox.length && !confirm(`${outbox.length} expenses have not uploaded yet. They stay on this phone and upload after the next sign-in. Sign out?`)) return;
       $('#menu').hidden = true;
@@ -1148,16 +1198,23 @@ function init() {
   for (const id of ['f-cat', 'f-month']) {
     $(`#${id}`).addEventListener('change', tickFilter);
     // one list open at a time
-    $(`#${id}`).addEventListener('toggle', e => { if (e.target.open) $$('details.ms[open]').forEach(d => { if (d !== e.target) d.open = false; }); });
+    $(`#${id}`).addEventListener('toggle', e => {
+      const d = e.target;
+      if (d.open) { overlayOpened(id); $$('details.ms[open]').forEach(o => { if (o !== d) o.open = false; }); } else overlayClosed(id);
+    });
   }
-  // tap anywhere else to close an open list
-  document.addEventListener('click', e => $$('details.ms[open]').forEach(d => { if (!d.contains(e.target)) d.open = false; }));
+  // tap anywhere else to close an open list (another list's box opens that one and closes this)
+  document.addEventListener('click', e => {
+    if (e.target.closest('details.ms')) return;
+    $$('details.ms[open]').forEach(d => { d.open = false; });
+  });
   $('#f-copy').addEventListener('click', copyForExcel);
   $('#b-prev').addEventListener('click', () => { budgetMonth = shiftMonth(budgetMonth, -1); renderBudget(); });
   const openCat = e => { const el = e.target.closest('[data-cat]'); if (el) openCatMonth(el.dataset.cat); };
   $('#page-budget').addEventListener('click', openCat);
   $('#page-budget').addEventListener('keydown', e => { if (e.key === 'Enter') openCat(e); });
-  $('#cm-back').addEventListener('click', () => showPage('budget'));
+  $('#cm-back').addEventListener('click', () => goBack('budget'));
+  window.addEventListener('popstate', onBack);
   $('#b-next').addEventListener('click', () => { budgetMonth = shiftMonth(budgetMonth, 1); renderBudget(); });
 
   initSwipe();
