@@ -84,16 +84,19 @@
       <!-- Filter -->
       <div id="page-filter" class="page" hidden>
         <div class="filters">
-          <label>Category
-            <select id="f-cat"><option value="">All categories</option></select>
-          </label>
-          <label>Month
-            <select id="f-month"><option value="">All months</option></select>
-          </label>
+          <div class="ms-wrap"><span class="ms-label">Category</span>
+            <details id="f-cat" class="ms"><summary></summary><div class="ms-panel"></div></details>
+          </div>
+          <div class="ms-wrap"><span class="ms-label">Month</span>
+            <details id="f-month" class="ms"><summary></summary><div class="ms-panel"></div></details>
+          </div>
         </div>
         <div class="filter-summary">
           <span id="f-summary"></span>
-          <button id="f-copy" type="button" class="small-btn" title="Copy the filtered rows to paste into Excel">Copy</button>
+          <span class="f-btns">
+            <button id="f-reset" type="button" class="small-btn" title="Clear the category and month ticks">Reset</button>
+            <button id="f-copy" type="button" class="small-btn" title="Copy the filtered rows to paste into Excel">Copy</button>
+          </span>
         </div>
         <div id="f-list"></div>
         <p id="f-more" class="muted small" hidden></p>

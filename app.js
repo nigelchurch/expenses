@@ -544,7 +544,7 @@ function renderBudget() {
     </div>`;
   }
   $('#b-list').innerHTML = html;
-  $('#b-total').textContent = `${fmtAmount(totSpent, 0)} of ${fmtAmount(totBudget, 0)} (${pctOf(totSpent, totBudget)}%)`;
+  $('#b-total').innerHTML = `${fmtAmount(totSpent, 0)} of ${fmtAmount(totBudget, 0)} <b>(${pctOf(totSpent, totBudget)}%)</b>`;
   // All budgeted categories together: same bar, in its own box above the categories
   $('#b-all').innerHTML = `<div class="b-row ${barState(totSpent, totBudget)}">${barHtml(pctOf(totSpent, totBudget), marker)}</div>`;
   const others = Object.entries(used).filter(([c]) => !CFG.BUDGETS[c]);
@@ -913,23 +913,52 @@ function renderHistory() {
 }
 
 /* ---------- Filter page ---------- */
+// Category and month are tick-lists: tick one or several; nothing ticked = all ("All ..." at the top clears the ticks)
+const FILTER_SEL = { 'f-cat': new Set(), 'f-month': new Set() };
+const FILTER_ALL = { 'f-cat': ['All categories', 'categories'], 'f-month': ['All months', 'months'] };
+function filterSummary(id) {
+  const sel = FILTER_SEL[id], [all, noun] = FILTER_ALL[id];
+  if (!sel.size) return all;
+  if (sel.size === 1) { const v = [...sel][0]; return id === 'f-month' ? fmtMonthHeading(v) : v; }
+  return `${sel.size} ${noun}`;
+}
+function fillTickList(id, items) { // items: [value, label]
+  const sel = FILTER_SEL[id];
+  for (const v of [...sel]) if (!items.some(([x]) => x === v)) sel.delete(v); // e.g. a category no longer used
+  const box = (v, label, on) => `<label class="ms-opt"><input type="checkbox" value="${esc(v)}"${on ? ' checked' : ''}><span>${esc(label)}</span></label>`;
+  $(`#${id} .ms-panel`).innerHTML = box('', FILTER_ALL[id][0], !sel.size) + items.map(([v, l]) => box(v, l, sel.has(v))).join('');
+  $(`#${id} summary`).textContent = filterSummary(id);
+}
+function tickFilter(e) {
+  const box = e.target, details = box.closest('details.ms'), id = details.id, sel = FILTER_SEL[id];
+  if (box.value === '') sel.clear();
+  else if (box.checked) sel.add(box.value);
+  else sel.delete(box.value);
+  $$('input', details).forEach(b => { b.checked = b.value === '' ? !sel.size : sel.has(b.value); });
+  $('summary', details).textContent = filterSummary(id);
+  renderFilterResults();
+}
+function resetFilter() {
+  for (const sel of Object.values(FILTER_SEL)) sel.clear();
+  $$('details.ms').forEach(d => { d.open = false; });
+  renderFilter();
+}
 function renderFilter() {
   const rows = allRows();
-  const fCat = $('#f-cat'), fMonth = $('#f-month');
-  const selCat = fCat.value, selMonth = fMonth.value;
-
   const cats = [...new Set([...CFG.CATEGORIES, ...rows.map(r => r.category)])];
-  fCat.innerHTML = '<option value="">All categories</option>' + cats.map(c => `<option${c === selCat ? ' selected' : ''}>${esc(c)}</option>`).join('');
-  const months = [...new Set(rows.map(r => r.month))];
-  fMonth.innerHTML = '<option value="">All months</option>' + months.map(m => `<option value="${m}"${m === selMonth ? ' selected' : ''}>${fmtMonthHeading(m)}</option>`).join('');
-
+  fillTickList('f-cat', cats.map(c => [c, c]));
+  fillTickList('f-month', [...new Set(rows.map(r => r.month))].map(m => [m, fmtMonthHeading(m)]));
+  renderFilterResults();
+}
+function renderFilterResults() {
   const hits = filteredRows();
   const total = hits.reduce((s, r) => s + r.amount, 0);
-  $('#f-summary').innerHTML = `${hits.length} item${hits.length === 1 ? '' : 's'} · total ${amtHtml(total, 0)}`;
+  $('#f-summary').innerHTML = `${hits.length} item${hits.length === 1 ? '' : 's'} · ${amtHtml(total, 0)}`;
   $('#f-list').innerHTML = hits.slice(0, FILTER_SHOW).map(r => rowHtml(r, true, 0)).join('');
   $('#f-more').hidden = hits.length <= FILTER_SHOW;
   $('#f-more').textContent = `Showing the newest ${FILTER_SHOW} of ${hits.length}. Narrow the filters to see more — the total and Copy include all ${hits.length}.`;
   $('#f-copy').disabled = !hits.length;
+  $('#f-reset').disabled = !FILTER_SEL['f-cat'].size && !FILTER_SEL['f-month'].size;
 }
 const FILTER_SHOW = 300;
 
@@ -989,8 +1018,8 @@ async function saveEdit(del = false) {
   renderCurrent();
 }
 function filteredRows() {
-  const c = $('#f-cat').value, m = $('#f-month').value;
-  return allRows().filter(r => (!c || r.category === c) && (!m || r.month === m));
+  const c = FILTER_SEL['f-cat'], m = FILTER_SEL['f-month'];
+  return allRows().filter(r => (!c.size || c.has(r.category)) && (!m.size || m.has(r.month)));
 }
 async function copyForExcel() {
   const clean = s => String(s ?? '').replace(/[\t\r\n]+/g, ' ');
@@ -1115,8 +1144,14 @@ function init() {
   $('#staged').addEventListener('click', e => { const b = e.target.closest('.s-edit'); if (b) editStaged(b.closest('.staged').dataset.id); });
   $('#e-type').addEventListener('click', () => toggleType($('#e-type')));
 
-  $('#f-cat').addEventListener('change', renderFilter);
-  $('#f-month').addEventListener('change', renderFilter);
+  $('#f-reset').addEventListener('click', resetFilter);
+  for (const id of ['f-cat', 'f-month']) {
+    $(`#${id}`).addEventListener('change', tickFilter);
+    // one list open at a time
+    $(`#${id}`).addEventListener('toggle', e => { if (e.target.open) $$('details.ms[open]').forEach(d => { if (d !== e.target) d.open = false; }); });
+  }
+  // tap anywhere else to close an open list
+  document.addEventListener('click', e => $$('details.ms[open]').forEach(d => { if (!d.contains(e.target)) d.open = false; }));
   $('#f-copy').addEventListener('click', copyForExcel);
   $('#b-prev').addEventListener('click', () => { budgetMonth = shiftMonth(budgetMonth, -1); renderBudget(); });
   const openCat = e => { const el = e.target.closest('[data-cat]'); if (el) openCatMonth(el.dataset.cat); };

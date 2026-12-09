@@ -172,6 +172,16 @@ def rec_lint(rec):
     rec("no deprecated / missing page tags", not problems, "; ".join(problems))
 
 
+def tick(page, list_id, value, on=True):
+    """Filter page tick-lists: open the list, set one box, close it again."""
+    if not page.evaluate(f"document.querySelector('#{list_id}').open"):
+        page.click(f"#{list_id} summary")
+    box = page.locator(f"#{list_id} input[value='{value}']")
+    if box.is_checked() != on:
+        box.click()
+    page.click(f"#{list_id} summary")
+
+
 def check():
     from playwright.sync_api import sync_playwright
     SHOTS.mkdir(exist_ok=True)
@@ -329,8 +339,8 @@ def check():
 
         # Filter
         page.click(".tabs button[data-page=filter]")
-        page.select_option("#f-cat", "Beer")
-        page.select_option("#f-month", "2026-11-01")
+        tick(page, "f-cat", "Beer")
+        tick(page, "f-month", "2026-11-01")
         summ = page.text_content("#f-summary")
         exp = [r for r in mock.rows if r["category"] == "Beer" and r["month"] == "2026-11-01"]
         exp_total = f"{int(abs(sum(r['amount'] for r in exp)) + 0.5):,}"  # round half up, like the app
@@ -338,12 +348,38 @@ def check():
         rec("filter: whole baht, button says Copy", ".00" not in summ and page.text_content("#f-copy") == "Copy"
             and ".00" not in page.text_content("#f-list"), summ)
         rec("amounts shown in baht", "฿" in summ)
-        page.select_option("#f-month", "")
+        # several months and categories at once
+        tick(page, "f-month", "2026-10-01")
+        tick(page, "f-cat", "Eating Out")
+        want = [r for r in mock.rows if r["category"] in ("Beer", "Eating Out") and r["month"] in ("2026-10-01", "2026-11-01")]
+        summ = page.text_content("#f-summary")
+        rec("filter: 2 categories x 2 months", summ.startswith(f"{len(want)} item"), f"{summ} (expected {len(want)})")
+        rec("tick-list boxes say '2 categories' / '2 months'", page.text_content("#f-cat summary") == "2 categories"
+            and page.text_content("#f-month summary") == "2 months", page.text_content("#f-cat summary") + " | " + page.text_content("#f-month summary"))
+        page.click("#f-month summary")
+        page.screenshot(path=str(SHOTS / "05b-filter-months-open.png"))
+        rec("'All months' unticked while months are ticked", not page.locator("#f-month input[value='']").is_checked())
+        page.click("#f-summary")  # tap elsewhere closes it
+        rec("tapping elsewhere closes the list", not page.evaluate("document.querySelector('#f-month').open"))
+        tick(page, "f-cat", "Eating Out", False)
+        tick(page, "f-month", "")
+        # Reset clears both lists
+        tick(page, "f-month", "2026-10-01")
+        page.click("#f-reset")
+        rec("Reset clears category and month ticks", page.text_content("#f-cat summary") == "All categories"
+            and page.text_content("#f-month summary") == "All months" and page.is_disabled("#f-reset"),
+            page.text_content("#f-cat summary") + " | " + page.text_content("#f-month summary"))
+        fs = page.evaluate("""(() => { const s = document.querySelector('.filter-summary'), r = s.getBoundingClientRect();
+            return [s.scrollWidth <= s.clientWidth, [...s.querySelectorAll('button')].every(b => { const q = b.getBoundingClientRect(); return q.right <= r.right + 0.5 && q.height < 60; })]; })()""")
+        rec("Reset + Copy fit on one line", all(fs), str(fs))
+        tick(page, "f-cat", "Beer")
+        rec("'All months' clears the month ticks", page.text_content("#f-month summary") == "All months"
+            and page.locator("#f-month input:checked").count() == 1)
         page.screenshot(path=str(SHOTS / "05-filter.png"))
-        page.select_option("#f-cat", "")
+        tick(page, "f-cat", "")
         rec("filter list capped at 300 with note", page.locator("#f-list .row").count() == 300 and page.is_visible("#f-more"),
             page.text_content("#f-more"))
-        page.select_option("#f-month", "2026-11-01"); page.select_option("#f-cat", "")
+        tick(page, "f-month", "2026-11-01")
         page.click("#f-copy")
         clip = page.evaluate("navigator.clipboard.readText()")
         rec("copy for Excel (TSV, '1 NOV 26' dates)", clip.splitlines()[1].startswith("1 NOV 26\t"), clip.splitlines()[1])
@@ -457,7 +493,6 @@ def check():
         page.click(".tabs button[data-page=filter]")
 
         # Edit + delete synced rows (from Filter, Nov 2026)
-        page.select_option("#f-month", "2026-11-01")
         page.click("#f-list .row:has-text('Fund withdrawal')")
         page.wait_for_selector("#edit-dlg[open]")
         page.screenshot(path=str(SHOTS / "08-edit-dialog.png"))
