@@ -192,7 +192,9 @@ button.danger { color: var(--error); border-color: var(--error); }
 .b-row:last-child { border-bottom: none; }
 .b-top { display: flex; justify-content: space-between; gap: 8px; font-weight: 500; }
 .b-pct { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.b-track { height: 10px; background: var(--track); border-radius: 5px; margin: 6px 0 4px; overflow: hidden; }
+.b-track { position: relative; height: 10px; background: var(--track); border-radius: 5px; margin: 8px 0 6px; }
+/* how far through the month we are: a solid line across the bar, a little taller than it */
+.b-today { position: absolute; top: -4px; bottom: -4px; width: 3px; margin-left: -1.5px; border-radius: 1.5px; background: var(--text); pointer-events: none; }
 .b-fill { height: 100%; border-radius: 5px; background: var(--b-ok); min-width: 2px; }
 .b-row.warn .b-fill { background: var(--b-warn); }
 .b-row.over .b-fill { background: var(--b-over); }

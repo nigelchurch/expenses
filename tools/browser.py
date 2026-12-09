@@ -359,9 +359,16 @@ def check():
         btxt = page.text_content("#b-total") + page.text_content("#b-list")
         rec("budget page: no decimals, no 'Budgeted categories' label", ".00" not in btxt and "Budgeted" not in btxt,
             page.text_content("#b-total"))
+        lefts = page.eval_on_selector_all("#b-list .b-row", "rs => rs.map(r => r.querySelector('.b-today')?.style.left)")
+        rec("month marker on every bar at day 28 of 30 (93.33%)", len(lefts) == 13 and set(lefts) == {"93.33%"}, str(set(lefts)))
+        mk = page.evaluate("""(() => { const t = document.querySelector('#b-list .b-track').getBoundingClientRect(),
+            m = document.querySelector('#b-list .b-today').getBoundingClientRect();
+            return [m.top < t.top, m.bottom > t.bottom, Math.round((m.left + m.width / 2 - t.left) / t.width * 100)]; })()""")
+        rec("marker crosses the bar, a little above and below", mk[0] and mk[1] and mk[2] == 93, str(mk))
         page.screenshot(path=str(SHOTS / "09-budget.png"), full_page=True)
         page.click("#b-prev")
         rec("budget month back to October", page.text_content("#b-month") == "October 2026")
+        rec("no month marker on a past month", page.locator("#b-list .b-today").count() == 0)
         page.click("#b-next")
         # tap a category: its line items for that month, editable
         page.click("#b-list .b-row:first-child")

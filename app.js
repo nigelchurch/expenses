@@ -524,6 +524,10 @@ function renderBudget() {
   const used = spending()[budgetMonth] || {};
   $('#b-month').textContent = fmtMonthHeading(budgetMonth);
   $('#b-next').disabled = budgetMonth >= currentMonthIso();
+  // "Today" marker: how far through the month we are (current month only), e.g. the 10th of 30 days = 33%
+  const now = new Date();
+  const dayPct = budgetMonth === currentMonthIso() ? (now.getDate() / new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()) * 100 : null;
+  const marker = dayPct == null ? '' : `<div class="b-today" style="left:${dayPct.toFixed(2)}%" title="Day ${now.getDate()}"></div>`;
   let totSpent = 0, totBudget = 0, html = '';
   for (const cat of CFG.CATEGORIES.filter(c => CFG.BUDGETS[c])) {
     const budget = budgetFor(cat, budgetMonth), spent = used[cat] || 0, pct = pctOf(spent, budget);
@@ -533,7 +537,7 @@ function renderBudget() {
     const left = budget - spent;
     html += `<div class="b-row ${state}" data-cat="${esc(cat)}" role="button" tabindex="0" title="${esc(cat)}: ${fmtAmount(spent, 0)} of ${fmtAmount(budget, 0)}">
       <div class="b-top"><span>${esc(cat)}</span><span class="b-pct">${over ? '▲ ' : ''}${pct}%</span></div>
-      <div class="b-track"><div class="b-fill" style="width:${Math.max(0, Math.min(pct, 100))}%"></div></div>
+      <div class="b-track"><div class="b-fill" style="width:${Math.max(0, Math.min(pct, 100))}%"></div>${marker}</div>
       <div class="b-sub">${amtHtml(spent, 0)} of ${fmtAmount(budget, 0)} · ${left >= 0 ? `${fmtAmount(left, 0)} left` : `over by ${fmtAmount(-left, 0)}`}</div>
     </div>`;
   }
