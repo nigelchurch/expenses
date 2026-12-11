@@ -1160,6 +1160,15 @@ function init() {
   });
   document.addEventListener('click', e => { if (!$('#menu').contains(e.target)) closeMenu(); });
   for (const id of ['edit-dlg', 'kitty-dlg']) $(`#${id}`).addEventListener('close', () => overlayClosed(id));
+  // Android keyboards cover fixed pop-ups: lift them by the keyboard's height (CSS var --kb).
+  const vv = window.visualViewport;
+  if (vv) {
+    const fitKeyboard = () => {
+      const kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      document.documentElement.style.setProperty('--kb', `${kb}px`);
+    };
+    vv.addEventListener('resize', fitKeyboard); vv.addEventListener('scroll', fitKeyboard); fitKeyboard();
+  }
   $('#menu').addEventListener('click', e => {
     const a = e.target.closest('button')?.dataset.action;
     if (a === 'import') showPage('import');

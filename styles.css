@@ -334,13 +334,15 @@ button.danger { color: var(--error); border-color: var(--error); }
 #edit-dlg, #kitty-dlg {
   position: fixed; inset: auto 0 0 0; height: auto; max-height: 92dvh; overflow-y: auto;
   align-content: start; align-items: start;
+  /* --kb = height of the on-screen keyboard (set in app.js): keeps the buttons above it */
+  bottom: var(--kb, 0px); max-height: calc(92dvh - var(--kb, 0px));
 }
 #edit-dlg[open], #kitty-dlg[open] { grid-auto-rows: min-content; }
 #edit-dlg input, #edit-dlg select, #edit-dlg button, #kitty-dlg input, #kitty-dlg button { height: 44px; min-height: 44px; }
 #edit-dlg .kitty-tick { height: 44px; }
 #edit-dlg .kitty-tick input { height: 20px; min-height: 0; }
 @media (min-width: 600px) {
-  #edit-dlg, #kitty-dlg { inset: 0; margin: auto; height: fit-content; }
+  #edit-dlg, #kitty-dlg { inset: 0; bottom: var(--kb, 0px); margin: auto; height: fit-content; }
 }
 
 /* iPhone Safari zooms the page when a box with text under 16px is tapped (and stays zoomed).

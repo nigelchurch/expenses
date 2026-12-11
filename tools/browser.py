@@ -498,6 +498,20 @@ def check():
         page.screenshot(path=str(SHOTS / "08-edit-dialog.png"))
         rec("edit dialog shows Income for money in", page.text_content("#e-type") == "Income"
             and page.input_value("#e-amount") == "250.00")
+        # On-screen keyboard (Android shrinks only the visual viewport): fake one 340px tall at each phone size
+        for w, h, tag in ((411, 960, "fold-outer"), (344, 882, "fold5-outer"), (750, 832, "fold-inner")):
+            page.set_viewport_size({"width": w, "height": h})
+            kb_top = h - 340
+            page.evaluate("""t => { Object.defineProperty(visualViewport, 'height', { configurable: true, get: () => t });
+                                    visualViewport.dispatchEvent(new Event('resize')); }""", kb_top)
+            page.wait_for_timeout(100)
+            b = page.locator("#e-save").bounding_box(); top = page.locator("#edit-dlg").bounding_box()["y"]
+            rec(f"edit buttons above keyboard ({tag})", b["y"] + b["height"] <= kb_top and top >= 0, f"save bottom {b['y'] + b['height']:.0f}, keyboard top {kb_top}")
+            page.screenshot(path=str(SHOTS / f"08b-edit-keyboard-{tag}.png"))
+        page.evaluate("""() => { delete visualViewport.height; visualViewport.dispatchEvent(new Event('resize')); }""")
+        page.set_viewport_size({"width": 411, "height": 960})
+        rec("edit sheet back at the bottom without keyboard", page.evaluate(
+            "getComputedStyle(document.documentElement).getPropertyValue('--kb')") == "0px")
         page.fill("#e-amount", "300")
         page.select_option("#e-cat", "Planned expenses")
         page.fill("#e-comment", "Fund withdrawal (fixed)")
