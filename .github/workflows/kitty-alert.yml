@@ -1,6 +1,7 @@
-# Daily check of Jop's kitty. When it falls below KITTY.LOW (config.js) a push goes to the ntfy topic
-# (secret NTFY_TOPIC) on both phones. It alerts once: no repeat until the kitty has been back above the
-# line and dropped below it again. The balance comes from the read-only excel_kitty function (secret KITTY_TOKEN).
+# Daily check of Jop's kitty. When it falls below KITTY.LOW (config.js) an email goes out through Gmail
+# (secrets GMAIL_USER + GMAIL_APP_PASSWORD; optional ALERT_TO = comma-separated recipients, default GMAIL_USER).
+# It alerts once: no repeat until the kitty has been back above the line and dropped below it again.
+# The balance comes from the read-only excel_kitty function (secret KITTY_TOKEN).
 name: Kitty alert
 
 on:
@@ -34,7 +35,9 @@ jobs:
       - name: Check the kitty
         env:
           KITTY_TOKEN: ${{ secrets.KITTY_TOKEN }}
-          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          ALERT_TO: ${{ secrets.ALERT_TO }}
           TEST: ${{ inputs.test }}
         run: |
           set -euo pipefail
@@ -49,14 +52,21 @@ jobs:
           shown=$(python3 -c "print(f'{float(\"$bal\"):,.0f}')")
           lowshown=$(python3 -c "print(f'{float(\"$low\"):,.0f}')")
           echo "Kitty ฿$shown (alert below ฿$lowshown): $before -> $now"
-          send() {
-            curl -fsS --retry 3 --max-time 30 -H "Title: $1" -H "Tags: $2" -H "Click: https://nigelchurch.github.io/expenses/" \
-              -d "$3" "https://ntfy.sh/$NTFY_TOPIC" > /dev/null
+          send() {   # $1 subject, $2 body: plain-text UTF-8 email over Gmail SMTP
+            to="${ALERT_TO:-$GMAIL_USER}"
+            rcpt=()
+            IFS=',' read -ra addrs <<< "$to"
+            for a in "${addrs[@]}"; do rcpt+=(--mail-rcpt "$(echo "$a" | xargs)"); done
+            subj="=?UTF-8?B?$(printf '%s' "$1" | base64 -w0)?="
+            printf 'From: Kitty alert <%s>\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n%s\r\n\r\nhttps://nigelchurch.github.io/expenses/\r\n' \
+              "$GMAIL_USER" "$to" "$subj" "$2" > mail.txt
+            curl -fsS --retry 3 --max-time 60 --ssl-reqd --url 'smtps://smtp.gmail.com:465' \
+              --user "$GMAIL_USER:${GMAIL_APP_PASSWORD// /}" --mail-from "$GMAIL_USER" "${rcpt[@]}" -T mail.txt
           }
           if [ "$TEST" = "true" ]; then
-            send "Kitty alert test" "white_check_mark" "Test push. Jop's kitty is ฿$shown (alert below ฿$lowshown)."
+            send "Kitty alert test" "Test email. Jop's kitty is ฿$shown (alert below ฿$lowshown)."
           elif [ "$now" = low ] && [ "$before" != low ]; then
-            send "Jop's kitty is low" "warning" "Kitty ฿$shown, below ฿$lowshown. Time for a transfer."
+            send "Jop's kitty is low" "Kitty ฿$shown, below ฿$lowshown. Time for a transfer."
           fi
           mkdir -p state && echo "$now" > state/kitty
       - uses: actions/cache/save@v6
