@@ -6,7 +6,7 @@ const BASE = CFG.SUPABASE_URL.replace(/\/+$/, '');
 const KEY = CFG.SUPABASE_ANON_KEY;
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-const PAGE_TITLES = { add: 'Add expenses', history: 'History', filter: 'Filter', budget: 'Budget', budgets: 'Edit budgets', kitty: "Jop's kitty", catmonth: '', import: 'Import history' };
+const PAGE_TITLES = { add: 'Add expenses', history: 'History', filter: 'Filter', budget: 'Budget', budgets: 'Edit budgets', kitty: "Jop's kitty", catmonth: '', pending: 'Pending', import: 'Import history' };
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -183,7 +183,7 @@ async function fetchAll() {
   const rows = [];
   const PAGE = 1000;
   for (let from = 0; ; from += PAGE) {
-    const res = await api('expenses?select=id,month,category,amount,comment,created_by,created_at,client_id,kitty,orig_amount,currency,fx_rate&order=month.desc,id.desc', {
+    const res = await api('expenses?select=id,month,category,amount,comment,created_by,created_at,client_id,kitty,orig_amount,currency,fx_rate,updated_at,approved_at&order=month.desc,id.desc', {
       headers: { 'Range-Unit': 'items', Range: `${from}-${from + PAGE - 1}` },
     });
     const page = await res.json();
@@ -201,6 +201,13 @@ function allRows() {
   const pending = outbox.filter(r => !seen.has(r.client_id)).map(r => ({ ...r, pending: true }));
   return [...pending, ...cache.rows].sort((a, b) => (a.month < b.month ? 1 : a.month > b.month ? -1 : 0));
 }
+
+/* ---------- approval ----------
+   The database sets approved_at (supabase/approval.sql): nigel's saves approve, anyone else's need approval (again).
+   null = waiting; undefined = a copy saved by an older app version, so don't mark it. */
+const isApprover = () => !!session && (CFG.APPROVERS || []).includes(session.name.trim().toLowerCase());
+const unapproved = r => !r.pending && r.approved_at === null;
+const waitingRows = () => cache.rows.filter(unapproved);
 
 let syncing = false;
 async function sync({ quiet = true } = {}) {
@@ -245,6 +252,9 @@ function showApp() {
   const canTransfer = (CFG.KITTY.TRANSFER_BY || []).includes(session.name.trim().toLowerCase());
   $('#menu [data-action=transfer]').hidden = !canTransfer;
   $('#k-transfer').hidden = !canTransfer;
+  $('.tabs [data-page=pending]').hidden = !isApprover();
+  $('#p-msg').textContent = '';
+  if (currentPage === 'pending' && !isApprover()) currentPage = 'add';
   updateBanner();
   updateNet();
   showPage(currentPage);
@@ -290,14 +300,14 @@ function showPage(page, fromHistory = false) {
     }
   }
   currentPage = page;
-  for (const p of ['add', 'history', 'filter', 'budget', 'budgets', 'kitty', 'catmonth', 'import']) $(`#page-${p}`).hidden = p !== page;
+  for (const p of ['add', 'history', 'filter', 'budget', 'budgets', 'kitty', 'catmonth', 'pending', 'import']) $(`#page-${p}`).hidden = p !== page;
   $$('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.page === page));
   $('#page-title').textContent = PAGE_TITLES[page];
   $('#menu').hidden = true;
   renderCurrent();
   window.scrollTo(0, 0);
 }
-function renderCurrent() { renderPage(currentPage); updateKittyPill(); }
+function renderCurrent() { renderPage(currentPage); updateKittyPill(); updatePendingCount(); }
 function renderPage(p) {
   if (p === 'history') renderHistory();
   if (p === 'filter') renderFilter();
@@ -305,18 +315,19 @@ function renderPage(p) {
   if (p === 'budgets') renderBudgetEditor();
   if (p === 'kitty') renderKitty();
   if (p === 'catmonth') renderCatMonth();
+  if (p === 'pending') renderPending();
   if (p === 'add') updateCatLabels(form());
 }
 
 /* ---------- Swipe between tabs: the page follows the finger ---------- */
-const TAB_ORDER = ['add', 'history', 'budget', 'filter'];
+const tabOrder = () => ['add', 'history', 'budget', 'filter', ...(isApprover() ? ['pending'] : [])];
 function initSwipe() {
   const main = $('main');
   let st = null; // current drag
   const clear = el => { el.style.transition = el.style.transform = el.style.position = el.style.top = el.style.left = el.style.right = ''; };
 
   main.addEventListener('touchstart', e => {
-    if (st || e.touches.length !== 1 || !TAB_ORDER.includes(currentPage)) return;
+    if (st || e.touches.length !== 1 || !tabOrder().includes(currentPage)) return;
     if (e.target.closest('input, select, textarea')) return; // let text boxes and drop-downs work normally
     const t = e.touches[0];
     st = { x: t.clientX, y: t.clientY, t: Date.now(), dx: 0, axis: null, shown: null };
@@ -330,11 +341,11 @@ function initSwipe() {
       if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
       st.axis = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'x' : 'y';
       if (st.axis === 'x') {
-        const i = TAB_ORDER.indexOf(currentPage);
+        const order = tabOrder(), i = order.indexOf(currentPage);
         st.cur = $(`#page-${currentPage}`);
         st.w = st.cur.offsetWidth + 16;
-        st.prev = TAB_ORDER[i - 1];
-        st.next = TAB_ORDER[i + 1];
+        st.prev = order[i - 1];
+        st.next = order[i + 1];
       }
     }
     if (st.axis !== 'x') return;
@@ -718,6 +729,7 @@ function toast(msg) {
   const m = $('#add-msg');
   if (currentPage === 'add') { m.textContent = msg; clearTimeout(toastTimer); toastTimer = setTimeout(() => { m.textContent = ''; }, 6000); }
   else if (currentPage === 'budgets') $('#be-info').textContent = msg;
+  else if (currentPage === 'pending') $('#p-msg').textContent = msg;
   else $('#history-info').textContent = msg;
 }
 
@@ -911,7 +923,7 @@ function rowHtml(r, showDate = false, dp = 2, hideCat = false, keyed = false) {
   const comment = hideCat ? '' : [r.comment, keyed ? fmtKeyed(r) : ''].filter(Boolean).join(' ');
   const sub = [showDate ? fmtDate(r.month) : '', orig, comment].filter(Boolean).map(esc).join(' · ');
   const note = kittyNote(r);
-  return `<div class="row${r.pending ? ' pending' : ''}${note ? ' has-note' : ''}" data-key="${esc(rowKey(r))}" role="button" tabindex="0">
+  return `<div class="row${r.pending ? ' pending' : ''}${unapproved(r) ? ' unapproved' : ''}${note ? ' has-note' : ''}" data-key="${esc(rowKey(r))}" role="button" tabindex="0">
     <span class="r-cat">${esc(hideCat ? (r.comment || '(no comment)') : r.category)}</span>
     <span class="r-amt">${amtHtml(r.amount, dp)}</span>
     ${sub ? `<span class="r-sub">${sub}</span>` : ''}${note}
@@ -949,6 +961,65 @@ function renderHistory() {
   $('#history-info').textContent = cache.fetchedAt
     ? `Last synced ${new Date(cache.fetchedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}`
     : (navigator.onLine ? 'Loading…' : 'Offline — nothing saved on this phone yet.');
+}
+
+/* ---------- Pending page (approvers only) ---------- */
+function updatePendingCount() {
+  const n = isApprover() ? waitingRows().length : 0;
+  $('#p-count').hidden = !n;
+  $('#p-count').textContent = n;
+}
+function renderPending() {
+  const rows = waitingRows();
+  const total = rows.reduce((s, r) => s + r.amount, 0);
+  $('#p-summary').innerHTML = rows.length ? `${rows.length} waiting · ${amtHtml(total)}` : 'Nothing waiting for approval';
+  $('#p-all').hidden = rows.length < 2;
+  $('#p-list').innerHTML = rows.map(r => {
+    const orig = r.currency && r.currency !== 'THB' && r.orig_amount != null ? fmtOrig(Number(r.orig_amount), r.currency) : '';
+    const sub = [fmtMonthHeading(r.month), orig, r.comment, `${r.created_by || 'unknown'} ${fmtKeyed(r)}`].filter(Boolean).map(esc).join(' · ');
+    return `<div class="p-row" data-key="${esc(rowKey(r))}">
+      <div class="s-main"><span>${esc(r.category)}</span><span class="s-amt">${amtHtml(r.amount)}</span></div>
+      <div class="p-sub">${sub}${r.kitty === false ? ' · not from kitty' : ''}</div>
+      <div class="actions"><button type="button" class="p-edit">Edit</button><button type="button" class="p-ok primary">Approve</button></div>
+    </div>`;
+  }).join('');
+}
+// Approve exactly what is on screen: if the expense was changed (or deleted) since it was loaded, the server matches
+// nothing and it isn't approved. Returns true if approved.
+async function approveRow(r) {
+  const same = r.updated_at ? `eq.${encodeURIComponent(r.updated_at)}` : 'is.null';
+  const res = await api(`expenses?id=eq.${r.id}&updated_at=${same}&select=id,approved_at`, {
+    method: 'PATCH', headers: { Prefer: 'return=representation' }, body: { approved_at: new Date().toISOString() },
+  });
+  const [saved] = await res.json();
+  if (!saved?.approved_at) return false;
+  cache.rows = cache.rows.map(x => (x.id === r.id ? { ...x, approved_at: saved.approved_at } : x));
+  return true;
+}
+async function approve(rows) {
+  $$('#page-pending button').forEach(b => { b.disabled = true; });
+  let done = 0, msg = '';
+  try {
+    for (const r of rows) if (await approveRow(r)) done++;
+    setNet(true);
+    const missed = rows.length - done;
+    msg = missed ? `${done} approved. ${missed} changed or deleted since you loaded the list — check again.` : `${done} approved ✓`;
+    if (missed) sync();
+  } catch (e) {
+    if (e instanceof AuthError) { logout(); return; }
+    if (e instanceof OfflineError) setNet(false);
+    msg = `${done ? `${done} approved, then stopped: ` : ''}${e instanceof OfflineError ? 'No connection — approving needs the internet.' : e.message}`;
+  } finally {
+    $('#p-all').disabled = false;
+    store.set('cache', cache);
+  }
+  $('#p-msg').textContent = msg;
+  renderCurrent();
+}
+function approveAll() {
+  const rows = waitingRows();
+  const total = rows.reduce((s, r) => s + r.amount, 0);
+  if (confirm(`Approve all ${rows.length} expenses (total ${total < 0 ? '-' : ''}${fmtAmount(total)})?`)) approve(rows);
 }
 
 /* ---------- Filter page ---------- */
@@ -1019,6 +1090,7 @@ function openEditor(key) {
   $('#e-amount').value = Math.abs(r.amount).toFixed(2);
   $('#e-comment').value = r.comment || '';
   $('#e-msg').textContent = r.pending ? 'Not uploaded yet — changes stay on this phone until it uploads.' : '';
+  $('#e-save').textContent = isApprover() && unapproved(r) ? 'Save & approve' : 'Save';
   $('#edit-dlg').showModal();
   overlayOpened('edit-dlg');
 }
@@ -1041,7 +1113,8 @@ async function saveEdit(del = false) {
     try {
       await api(`expenses?id=eq.${r.id}`, del
         ? { method: 'DELETE', headers: { Prefer: 'return=minimal' } }
-        : { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: { ...fields, updated_at: new Date().toISOString() } });
+        : { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: Object.assign(fields, { updated_at: new Date().toISOString() }) });
+      fields.approved_at = isApprover() ? fields.updated_at : null; // what the database has just done
       setNet(true);
       cache.rows = del ? cache.rows.filter(x => x.id !== r.id) : cache.rows.map(x => (x.id === r.id ? { ...x, ...fields } : x));
       store.set('cache', cache);
@@ -1237,6 +1310,12 @@ function init() {
     $(list).addEventListener('click', e => { const row = e.target.closest('.row'); if (row) openEditor(row.dataset.key); });
     $(list).addEventListener('keydown', e => { const row = e.target.closest('.row'); if (row && e.key === 'Enter') openEditor(row.dataset.key); });
   }
+  $('#p-list').addEventListener('click', e => {
+    const key = e.target.closest('.p-row')?.dataset.key;
+    if (e.target.closest('.p-edit')) openEditor(key);
+    if (e.target.closest('.p-ok')) approve(waitingRows().filter(r => rowKey(r) === key));
+  });
+  $('#p-all').addEventListener('click', approveAll);
   $('#e-save').addEventListener('click', () => saveEdit(false));
   $('#e-del').addEventListener('click', () => saveEdit(true));
   $('#e-cancel').addEventListener('click', () => $('#edit-dlg').close());

@@ -24,6 +24,9 @@ window.APP_CONFIG = {
   // Login names that may edit budgets (the database enforces this too)
   BUDGET_EDITORS: ['nigel'],
 
+  // Login names that approve expenses and see the Pending tab (the database enforces this too: supabase/approval.sql)
+  APPROVERS: ['nigel'],
+
   // New lines start on this category (saves a tap most of the time)
   DEFAULT_CATEGORY: 'Groceries (food)',
   // ...except for these login names (lower case)

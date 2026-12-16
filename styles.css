@@ -158,6 +158,23 @@ details.month > summary .m-meta { font-weight: 400; color: var(--muted); font-si
 .row .r-sub { grid-column: 1 / -1; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .row.pending .r-cat::after { content: " · waiting to upload"; color: var(--warn-text); font-weight: 400; font-size: 12px; }
 
+/* not approved yet: amber edge + label (both apps) */
+.row.unapproved { box-shadow: inset 4px 0 0 var(--b-warn); }
+.row.unapproved .r-cat::after { content: " · awaiting approval"; color: var(--b-warn); font-weight: 400; font-size: 12px; }
+
+/* Pending (nigel only) */
+.tabs:has([data-page="pending"]:not([hidden])) { grid-template-columns: repeat(5, 1fr); }
+.tabs:has([data-page="pending"]:not([hidden])) button { padding: 10px 2px; font-size: 15px; }
+.tabs button { position: relative; }
+.tab-count { position: absolute; top: 5px; right: 4px; min-width: 18px; padding: 0 5px; border-radius: 9px;
+  background: var(--b-warn); color: #1a1300; font-size: 11px; line-height: 18px; font-weight: 700; }
+#p-msg { margin: 0 0 8px; }
+#p-msg:empty { display: none; }
+.p-row { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--b-warn); border-radius: 10px;
+  padding: 10px 12px; margin-bottom: 8px; }
+.p-sub { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; margin: 2px 0 8px; }
+.p-row .actions { margin: 0; }
+
 /* Filter */
 .filters { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .ms-wrap { display: grid; gap: 4px; position: relative; min-width: 0; }

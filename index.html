@@ -102,6 +102,16 @@
         <p id="f-more" class="muted small" hidden></p>
       </div>
 
+      <!-- Pending: expenses waiting for approval (nigel only) -->
+      <div id="page-pending" class="page" hidden>
+        <div class="filter-summary">
+          <span id="p-summary"></span>
+          <button id="p-all" type="button" class="small-btn">Approve all</button>
+        </div>
+        <p id="p-msg" class="small" role="status"></p>
+        <div id="p-list"></div>
+      </div>
+
       <!-- Budget -->
       <div id="page-budget" class="page" hidden>
         <div class="b-nav">
@@ -157,6 +167,7 @@
       <button data-page="history">History</button>
       <button data-page="budget">Budget</button>
       <button data-page="filter">Filter</button>
+      <button data-page="pending" hidden>Pending<span id="p-count" class="tab-count" hidden></span></button>
     </nav>
   </section>
 

@@ -82,8 +82,13 @@ class MockSupabase:
     def add(self, r):
         if any(x["client_id"] == r["client_id"] for x in self.rows if r.get("client_id")):
             return
-        self.rows.append({"created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(), **r, "id": self.next_id})
+        self.rows.append({"approved_at": "2026-11-01T00:00:00+00:00", "updated_at": None, "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(), **r, "id": self.next_id})
         self.next_id += 1
+
+    @staticmethod
+    def approval(req):  # like the trigger in supabase/approval.sql
+        nigel = req.headers.get("authorization") == "Bearer tokN"
+        return datetime.datetime.now(datetime.timezone.utc).isoformat() if nigel else None
 
     def handle(self, route):
         req = route.request
@@ -116,16 +121,21 @@ class MockSupabase:
                 return ok({"message": "JWT invalid"}, 401)
             if req.method == "POST":
                 for r in json.loads(req.post_data):
-                    self.add(r)
+                    self.add({**r, "approved_at": self.approval(req)})
                 return ok(None, 201)
             if req.method in ("PATCH", "DELETE"):
                 rid = int(q["id"][0].removeprefix("eq."))
                 if req.method == "DELETE":
                     self.rows = [r for r in self.rows if r["id"] != rid]
                 else:
-                    for r in self.rows:
-                        if r["id"] == rid:
-                            r.update(json.loads(req.post_data))
+                    hit = [r for r in self.rows if r["id"] == rid]
+                    if "updated_at" in q:  # only if unchanged since it was loaded
+                        want = q["updated_at"][0]
+                        hit = [r for r in hit if (want == "is.null" and r["updated_at"] is None) or want == f"eq.{r['updated_at']}"]
+                    for r in hit:
+                        r.update(json.loads(req.post_data), approved_at=self.approval(req))
+                    if "representation" in req.headers.get("prefer", ""):
+                        return ok([{"id": r["id"], "approved_at": r["approved_at"]} for r in hit])
                 return ok(None, 204)
             rows = sorted(self.rows, key=lambda r: (r["month"], r["id"]), reverse=True)
             a, b = map(int, req.headers.get("range", f"0-{len(rows)}").split("-"))
@@ -632,8 +642,8 @@ def check():
         rec("swipe order Add > History > Budget", page.text_content("#page-title") == "Budget")
         swipe(330, 60)
         rec("then Filter (last)", page.text_content("#page-title") == "Filter")
-        rec("tab buttons in order Add, History, Budget, Filter",
-            page.eval_on_selector_all(".tabs button", "bs => bs.map(b => b.textContent)") == ["Add", "History", "Budget", "Filter"])
+        rec("tab buttons in order Add, History, Budget, Filter (no Pending for jop)",
+            page.eval_on_selector_all(".tabs button:not([hidden])", "bs => bs.map(b => b.textContent)") == ["Add", "History", "Budget", "Filter"])
         cdp.send("Emulation.setTouchEmulationEnabled", {"enabled": False})
 
         # Screen sizes
@@ -746,6 +756,90 @@ def check():
         page.click("#kitty-pill")
         rec("transfer on the statement, newest first", "Transfer from nigel · top up" in page.text_content("#k-list .k-row:first-child"))
         page.screenshot(path=str(SHOTS / "15-kitty-statement.png"))
+
+        # Approval: jop's entries wait for nigel
+        def sign_in(name):
+            page.click("#menu-btn"); page.click("#menu button[data-action=logout]")
+            page.wait_for_selector("#login:not([hidden])")
+            page.fill("#login-name", name); page.fill("#login-pass", "secret"); page.click("#login-form button")
+            page.wait_for_selector("#app:not([hidden])"); page.wait_for_timeout(1200)
+
+        def add(amount, comment):
+            page.click(".tabs button[data-page=add]")
+            page.fill("#entry .l-amount", amount); page.fill("#entry .l-comment", comment); page.click("#upload")
+            page.wait_for_function("document.querySelector('#add-msg').textContent.includes('uploaded')"); page.wait_for_timeout(900)
+
+        by = lambda c: next((r for r in mock.rows if r["comment"] == c), None)
+        hist = lambda c: page.locator(f"#history-list .row:has-text('{c}')")
+        prow = lambda c: page.locator(f"#p-list .p-row:has-text('{c}')")
+        waiting = lambda: sum(r["approved_at"] is None for r in mock.rows)
+        pill = lambda: page.text_content("#kitty-pill")
+        pill_ok = lambda: pill() == f"\u0e3f{int(kitty_expected() + 0.5):,}"
+        page.set_viewport_size({"width": 411, "height": 960})
+        rec("nigel's own entry is approved at once", by("nigel lunch")["approved_at"] is not None)
+        sign_in("jop")
+        rec("no Pending tab for jop", page.is_hidden(".tabs button[data-page=pending]"))
+        for amt, c in [("111", "appr one"), ("222", "appr two"), ("333", "appr three"), ("444", "appr four")]:
+            add(amt, c)
+        rec("jop's entries need approval, but count in the kitty", by("appr one")["approved_at"] is None and pill_ok(), pill())
+        page.click(".tabs button[data-page=history]")
+        rec("jop sees them marked", "unapproved" in hist("appr one").get_attribute("class"))
+        page.screenshot(path=str(SHOTS / "20-unapproved-jop.png"))
+        sign_in("nigel")
+        rec("Pending tab shows the count", page.text_content("#p-count") == str(waiting()), page.text_content("#p-count"))
+        page.click(".tabs button[data-page=history]")
+        rec("nigel sees them marked too", "unapproved" in hist("appr one").get_attribute("class"))
+        for name, (w, h) in SIZES.items():
+            page.set_viewport_size({"width": w, "height": h})
+            page.click(".tabs button[data-page=pending]"); page.wait_for_timeout(150)
+            page.screenshot(path=str(SHOTS / f"size-{name}-pending.png"))
+            rec(f"five tabs and Pending fit on {name}", page.evaluate(
+                "document.documentElement.scrollWidth <= document.documentElement.clientWidth && "
+                "[...document.querySelectorAll('.tabs button')].every(b => b.scrollWidth <= b.clientWidth)"))
+        page.set_viewport_size({"width": 411, "height": 960})
+        before = waiting()
+        prow("appr one").locator(".p-ok").click()
+        page.wait_for_function("document.querySelector('#p-msg').textContent.includes('1 approved')")
+        rec("Approve approves just that one", by("appr one")["approved_at"] is not None and waiting() == before - 1 and prow("appr one").count() == 0)
+        prow("appr two").locator(".p-edit").click()
+        rec("edit button says Save & approve", page.text_content("#e-save") == "Save & approve")
+        page.click("#e-cancel")
+        rec("Cancel doesn't approve", by("appr two")["approved_at"] is None and prow("appr two").count() == 1)
+        prow("appr two").locator(".p-edit").click()
+        page.fill("#e-amount", "220"); page.click("#e-save"); page.wait_for_selector("#edit-dlg:not([open])", state="attached")
+        rec("saving an edit approves it", by("appr two")["approved_at"] is not None and by("appr two")["amount"] == 220 and prow("appr two").count() == 0)
+        page.evaluate("window.confirm = () => true")
+        prow("appr three").locator(".p-edit").click(); page.click("#e-del")
+        page.wait_for_selector("#edit-dlg:not([open])", state="attached")
+        rec("deleting a pending one removes it, kitty goes back", by("appr three") is None and prow("appr three").count() == 0 and pill_ok(), pill())
+        page.click(".tabs button[data-page=budget]")
+        cat = by("appr four")["category"]
+        exp_b = sum(r["amount"] for r in mock.rows if r["category"] == cat and r["month"] == "2026-11-01")
+        got_b = page.evaluate("c => spending()['2026-11-01'][c]", cat)
+        rec("...and leaves the budget", abs(exp_b - got_b) < 0.005, f"{got_b} expected {exp_b}")
+        page.click(".tabs button[data-page=pending]")
+        by("appr four").update(amount=999, updated_at="2026-11-28T09:00:00.123456+00:00")  # jop changes it meanwhile
+        prow("appr four").locator(".p-ok").click()
+        page.wait_for_function("document.querySelector('#p-msg').textContent.includes('check again')"); page.wait_for_timeout(1200)
+        rec("not approved if changed since loading; new amount shown", by("appr four")["approved_at"] is None and "999" in prow("appr four").text_content())
+        page.evaluate("window.confirm = () => false"); page.click("#p-all")
+        rec("Approve all: saying no does nothing", waiting() > 0)
+        page.evaluate("window.confirm = () => true"); page.click("#p-all")
+        page.wait_for_function("document.querySelector('#p-list').childElementCount === 0", timeout=15000)
+        rec("Approve all clears the list", waiting() == 0 and page.is_hidden("#p-count") and page.is_hidden("#p-all"))
+        page.screenshot(path=str(SHOTS / "21-pending-empty.png"))
+        sign_in("jop")
+        rec("jop isn't left on the Pending page", page.is_hidden("#page-pending"))
+        page.click(".tabs button[data-page=history]")
+        rec("approved ones are no longer marked", "unapproved" not in hist("appr one").get_attribute("class"))
+        hist("appr one").click(); page.fill("#e-amount", "112"); page.click("#e-save")
+        page.wait_for_selector("#edit-dlg:not([open])", state="attached")
+        rec("jop changing an approved one needs approval again", by("appr one")["approved_at"] is None
+            and "unapproved" in hist("appr one").get_attribute("class"))
+        page.evaluate("window.confirm = () => true")
+        hist("appr two").click(); page.click("#e-del"); page.wait_for_selector("#edit-dlg:not([open])", state="attached")
+        rec("jop can delete an approved one", by("appr two") is None)
+        sign_in("nigel")
 
         # Back button: closes menu/dialog/list; from a budget category back to Budget; anywhere else closes the app
         shown = lambda: page.evaluate("currentPage")

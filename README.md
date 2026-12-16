@@ -33,6 +33,8 @@ If it does pause, click *Restore* in the dashboard (no data lost).
 - **⋮ menu → Import history** – paste rows from Excel: Date, Category, Amount, Comment. Pasting the same rows twice doesn't duplicate.
 - **Fix a mistake** – tap any expense in History or Filter → change it, or Delete. Needs a connection
   (expenses still waiting to upload can be changed offline).
+- **Approval** – anything Jop adds or changes counts straight away but is marked *awaiting approval* until nigel approves it on
+  his **Pending** tab (Approve, or Edit: saving approves). Not approving = Edit → Delete. Needs `supabase/approval.sql` run first.
 - Amounts show in baht (`CURRENCY` in `config.js`); Copy for Excel gives plain numbers.
 - Old categories from the history (NOVA, Relocation, Car Repayment) appear in History/Filter but not in the drop-down.
 
