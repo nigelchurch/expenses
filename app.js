@@ -115,6 +115,7 @@ async function accessToken() {
 }
 function logout() {
   const tok = session?.access_token;
+  if (tok) dropPush(tok);
   if (tok) fetch(`${BASE}/auth/v1/logout`, { method: 'POST', headers: { apikey: KEY, Authorization: `Bearer ${tok}` } }).catch(() => {});
   session = null;
   store.del('session');
@@ -209,6 +210,73 @@ const isApprover = () => !!session && (CFG.APPROVERS || []).includes(session.nam
 const unapproved = r => !r.pending && r.approved_at === null;
 const waitingRows = () => cache.rows.filter(unapproved);
 
+/* ---------- Notifications on this phone (approvers only) ----------
+   The database sends a push when something needs approval (supabase/push.sql); sw.js shows one notification per
+   waiting expense, and the phone counts those on the app's icon. 'push' in the store = turned on on this phone. */
+const canPush = () => isApprover() && !!CFG.PUSH_PUBLIC_KEY && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const pushOn = () => canPush() && !!store.get('push', false) && Notification.permission === 'granted';
+const swReg = () => navigator.serviceWorker.getRegistration();
+
+async function registerPush() {
+  const reg = await swReg();
+  if (!reg?.active) throw new Error('App not ready yet. Close it, open it again and retry.');
+  const sub = await reg.pushManager.getSubscription()
+    || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: CFG.PUSH_PUBLIC_KEY });
+  const { endpoint, keys } = sub.toJSON();
+  await api('push_subscriptions?on_conflict=endpoint', {
+    method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: [{ endpoint, p256dh: keys.p256dh, auth: keys.auth }],
+  });
+}
+// Stop pushes to this phone and clear its notifications
+async function dropPush(tok) {
+  try {
+    const reg = await swReg();
+    reg?.active?.postMessage({ type: 'waiting', items: [], total: 0 });
+    const sub = await reg?.pushManager?.getSubscription();
+    if (!sub) return;
+    await sub.unsubscribe();
+    await fetch(`${BASE}/rest/v1/push_subscriptions?endpoint=eq.${encodeURIComponent(sub.endpoint)}`,
+      { method: 'DELETE', headers: { apikey: KEY, Authorization: `Bearer ${tok}` } });
+  } catch { /* offline: the push service already refuses the old address */ }
+}
+async function togglePush() {
+  if (pushOn()) {
+    store.set('push', false);
+    await dropPush(await accessToken().catch(() => session?.access_token));
+    toast('Notifications are off on this phone.');
+  } else if (await Notification.requestPermission() !== 'granted') {
+    toast("Notifications are blocked. Allow them for Expenses in the phone's settings, then try again.");
+  } else {
+    try {
+      await registerPush();
+      store.set('push', true);
+      tellPhone();
+      toast('Notifications are on ✓');
+    } catch (e) { toast(`Couldn't turn on notifications: ${e.message}`); }
+  }
+  updatePushItem();
+}
+function updatePushItem() {
+  const b = $('#menu [data-action=push]');
+  b.hidden = !canPush();
+  b.textContent = pushOn() ? 'Turn off notifications' : 'Turn on notifications';
+}
+// Make the notifications (and so the number on the icon) match the waiting list: after every sync, approval or edit
+async function tellPhone() {
+  if (!pushOn()) return;
+  const rows = waitingRows();
+  const at = r => r.updated_at || r.created_at || '';
+  const items = [...rows].sort((a, b) => (at(a) < at(b) ? 1 : at(a) > at(b) ? -1 : b.id - a.id)).slice(0, 20)
+    .map(r => ({ id: r.id, who: r.created_by, category: r.category, amount: r.amount, comment: (r.comment || '').slice(0, 40), at: at(r) }));
+  (await swReg())?.active?.postMessage({ type: 'waiting', items, total: rows.length });
+}
+function openPending() { // a notification was tapped
+  if ($('dialog[open]')) return; // in the middle of an edit: leave it alone
+  if ($('#app').hidden) { currentPage = 'pending'; return; }
+  if (isApprover()) showPage('pending');
+}
+
 let syncing = false;
 async function sync({ quiet = true } = {}) {
   if (!session || syncing) return;
@@ -216,6 +284,7 @@ async function sync({ quiet = true } = {}) {
   try {
     if (outbox.length) await flushOutbox();
     await fetchAll();
+    tellPhone();
     await fetchBudgets();
     await fetchKitty();
     setNet(true);
@@ -253,6 +322,8 @@ function showApp() {
   $('#menu [data-action=transfer]').hidden = !canTransfer;
   $('#k-transfer').hidden = !canTransfer;
   $('.tabs [data-page=pending]').hidden = !isApprover();
+  updatePushItem();
+  if (pushOn()) registerPush().catch(() => {}); // after signing in again, or if the push address has changed
   $('#p-msg').textContent = '';
   if (currentPage === 'pending' && !isApprover()) currentPage = 'add';
   updateBanner();
@@ -1015,6 +1086,7 @@ async function approve(rows) {
   }
   $('#p-msg').textContent = msg;
   renderCurrent();
+  tellPhone();
 }
 function approveAll() {
   const rows = waitingRows();
@@ -1129,6 +1201,7 @@ async function saveEdit(del = false) {
   }
   $('#edit-dlg').close();
   renderCurrent();
+  tellPhone();
 }
 function filteredRows() {
   const c = FILTER_SEL['f-cat'], m = FILTER_SEL['f-month'];
@@ -1247,6 +1320,7 @@ function init() {
     if (a === 'import') showPage('import');
     if (a === 'budgets') { openBudgetCat = null; showPage('budgets'); }
     if (a === 'transfer') { $('#menu').hidden = true; openTransfer(); }
+    if (a === 'push') { closeMenu(); togglePush(); }
     if (a === 'update') updateApp();
     if (a === 'refresh') { closeMenu(); sync({ quiet: false }); }
     if (a === 'logout') {
@@ -1336,6 +1410,12 @@ function init() {
   setForm(draft.form && !isBlank(draft.form) ? draft.form : {});
   renderStaged();
 
+  const url = new URL(location.href);
+  if (url.searchParams.get('page') === 'pending') { // opened from a notification
+    currentPage = 'pending';
+    url.searchParams.delete('page');
+    history.replaceState(history.state, '', url);
+  }
   if (session) showApp(); else showLogin();
 
   // On this PC (VS Code Live Server etc.) skip the offline cache so every refresh shows the latest files.
@@ -1345,6 +1425,7 @@ function init() {
     navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => r.unregister())).catch(() => {});
     if (window.caches) caches.keys().then(ks => ks.forEach(k => caches.delete(k))).catch(() => {});
   } else if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', e => { if (e.data?.type === 'open-pending') openPending(); });
     const hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.register('sw.js').catch(() => {});
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) location.reload(); });

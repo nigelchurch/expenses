@@ -35,8 +35,23 @@ If it does pause, click *Restore* in the dashboard (no data lost).
   (expenses still waiting to upload can be changed offline).
 - **Approval** – anything Jop adds or changes counts straight away but is marked *awaiting approval* until nigel approves it on
   his **Pending** tab (Approve, or Edit: saving approves). Not approving = Edit → Delete. Needs `supabase/approval.sql` run first.
+- **Notifications** – nigel's ⋮ menu → *Turn on notifications*: one notification per expense awaiting approval, which Samsung
+  counts as the number on the icon. Swiped-away ones come back (silently) when the app is next opened. Set up as below.
 - Amounts show in baht (`CURRENCY` in `config.js`); Copy for Excel gives plain numbers.
 - Old categories from the history (NOVA, Relocation, Car Repayment) appear in History/Filter but not in the drop-down.
+
+## Notifications: one-time setup (Supabase dashboard)
+
+1. SQL Editor → paste `supabase/push.sql` → Run. Copy the `PUSH_SECRET` it shows.
+2. Edge Functions → Secrets: add `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (from `private/push_secrets.txt`, not in git) and `PUSH_SECRET`.
+3. Edge Functions → Deploy a new function → Via Editor: name it exactly `push`, replace the sample code with
+   `supabase/functions/push/index.ts`, deploy. Then in the function's settings turn **off** *Verify JWT*
+   (the function checks `PUSH_SECRET` itself).
+4. On the phone, signed in as nigel: ⋮ → *Update app*, then ⋮ → *Turn on notifications*.
+
+Nothing arriving? Edge Functions → `push` → Logs, and in the SQL Editor `select * from net._http_response order by created desc limit 5;`
+(200 = sent; 401 = wrong `PUSH_SECRET` or *Verify JWT* still on). The public key is also in `config.js`: if the keys are ever
+replaced, change both and turn notifications off and on again on the phone.
 
 ## Changing the app
 

@@ -27,6 +27,9 @@ window.APP_CONFIG = {
   // Login names that approve expenses and see the Pending tab (the database enforces this too: supabase/approval.sql)
   APPROVERS: ['nigel'],
 
+  // Push notifications (public half of the key pair; the private half is only in Supabase: see README)
+  PUSH_PUBLIC_KEY: 'BHJ10UH6XardWxMKZZs0a9BglMlptp2kHA107-SJLf6zdm0BaGLhY5JKVsqLnrBYz1DwQGYODwEUq864rtIJsuM',
+
   // New lines start on this category (saves a tap most of the time)
   DEFAULT_CATEGORY: 'Groceries (food)',
   // ...except for these login names (lower case)

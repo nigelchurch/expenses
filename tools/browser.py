@@ -56,6 +56,7 @@ def serve(test_mode):
 class MockSupabase:
     def __init__(self):
         self.rows, self.offline, self.next_id = [], False, 1
+        self.phones = {}  # push_subscriptions, by endpoint
         self.kitty = [{"kind": "opening", "amount": 72966, "note": "Starting float", "created_by": "setup",
                        "created_at": "2026-11-01T00:00:00+00:00"}]
         cfg = (ROOT / "config.js").read_text(encoding="utf-8").split("BUDGETS: {")[1].split("}")[0]
@@ -153,6 +154,14 @@ class MockSupabase:
                     self.kitty.append({**r, "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat()})
                 return ok(None, 201)
             return ok(sorted(self.kitty, key=lambda k: k["created_at"]))
+        if u.path == "/rest/v1/push_subscriptions":
+            if req.headers.get("authorization", "") != "Bearer tokN":
+                return ok({"message": "new row violates row-level security policy"}, 403)
+            if req.method == "POST":
+                self.phones.update({r["endpoint"]: r for r in json.loads(req.post_data)})
+                return ok(None, 201)
+            self.phones.pop(q["endpoint"][0].removeprefix("eq."), None)
+            return ok(None, 204)
         if u.path == "/rest/v1/budgets":
             authz = req.headers.get("authorization", "")
             if authz not in ("Bearer tok", "Bearer tok2", "Bearer tokN"):
@@ -840,6 +849,77 @@ def check():
         hist("appr two").click(); page.click("#e-del"); page.wait_for_selector("#edit-dlg:not([open])", state="attached")
         rec("jop can delete an approved one", by("appr two") is None)
         sign_in("nigel")
+
+        # Notifications: one per waiting expense. The push itself is simulated (CDP); the service worker is the real one.
+        push_item = "#menu button[data-action=push]"
+        ctx.grant_permissions(["notifications"], origin=f"http://127.0.0.1:{PORT}")
+        # Edge started by a test can't reach a push service: stand in for the browser's subscription only
+        page.add_init_script("""(() => {
+          const P = window.PushManager?.prototype; if (!P) return;
+          const sub = () => ({ endpoint: 'https://push.example/phone1', toJSON: () => ({ endpoint: 'https://push.example/phone1', keys: { p256dh: 'pk', auth: 'au' } }),
+            unsubscribe: async () => { localStorage.removeItem('test-sub'); return true; } });
+          P.getSubscription = async () => (localStorage.getItem('test-sub') ? sub() : null);
+          P.subscribe = async o => { window.subOptions = o; localStorage.setItem('test-sub', '1'); return sub(); };
+        })()""")
+        regs = {}
+        swcdp = ctx.new_cdp_session(page)
+        swcdp.on("ServiceWorker.workerRegistrationUpdated", lambda e: regs.update({r["scopeURL"]: r["registrationId"] for r in e["registrations"] if not r["isDeleted"]}))
+        swcdp.send("ServiceWorker.enable")
+        page.reload(); page.wait_for_selector("#app:not([hidden])"); page.wait_for_timeout(1000)
+        notes = lambda: page.evaluate("navigator.serviceWorker.ready.then(r => r.getNotifications()).then(ns => ns.map(n => ({ tag: n.tag, title: n.title, body: n.body, silent: n.silent })))")
+        def tags():
+            return sorted(n["tag"] for n in notes())
+        def waiting_tags():
+            return sorted(f"expense-{r['id']}" for r in mock.rows if r["approved_at"] is None)
+        def push():  # what supabase/push.sql + the function send
+            w = sorted((r for r in mock.rows if r["approved_at"] is None), key=lambda r: r["id"], reverse=True)
+            data = {"total": len(w), "changed": [w[0]["id"]], "items": [{"id": r["id"], "who": r["created_by"], "category": r["category"],
+                    "amount": r["amount"], "comment": r["comment"], "at": r["created_at"]} for r in w[:20]]}
+            swcdp.send("ServiceWorker.deliverPushMessage", {"origin": f"http://127.0.0.1:{PORT}", "registrationId": next(iter(regs.values())), "data": json.dumps(data)})
+            page.wait_for_timeout(700)
+        page.click("#menu-btn")
+        rec("nigel can turn on notifications", page.is_visible(push_item) and page.text_content(push_item) == "Turn on notifications")
+        rec("none shown before that", notes() == [])
+        page.screenshot(path=str(SHOTS / "22-menu-notifications.png"))
+        page.click(push_item); page.wait_for_timeout(1000)
+        rec("turning on registers this phone with the app's key", list(mock.phones) == ["https://push.example/phone1"]
+            and page.evaluate("window.subOptions?.applicationServerKey === CFG.PUSH_PUBLIC_KEY && window.subOptions.userVisibleOnly"), str(mock.phones))
+        rec("what is already waiting shows at once", tags() == waiting_tags() and len(tags()) > 0, f"{tags()} {waiting_tags()}")
+        for c, a in [("push one", 540), ("push two", -75)]:  # jop adds two while the app sits there
+            mock.add({"month": "2026-11-01", "category": "Beer", "amount": a, "comment": c, "created_by": "jop", "client_id": str(uuid.uuid4()), "approved_at": None})
+        push()
+        got_n = {n["tag"]: n for n in notes()}
+        one, two = got_n.get(f"expense-{by('push one')['id']}"), got_n.get(f"expense-{by('push two')['id']}")
+        rec("push: one notification per waiting expense", tags() == waiting_tags(), f"{tags()} {waiting_tags()}")
+        rec("push: text and total", bool(one and two) and one["title"] == "Beer \u0e3f540.00" and two["title"] == "Beer \u0e3f75.00 income"
+            and one["body"] == f"jop \u00b7 push one\n{waiting()} awaiting approval", str(one))
+        rec("push: only the newest makes a sound", bool(two) and [t for t, n in got_n.items() if not n["silent"]] == [two["tag"]], str(got_n))
+        rec("every notification has the same, right total", all(f"{waiting()} awaiting" in n["body"] for n in got_n.values()))
+        page.evaluate("sync()"); page.wait_for_timeout(1500)
+        page.click(".tabs button[data-page=pending]"); prow("push one").locator(".p-ok").click()
+        page.wait_for_function("document.querySelector('#p-msg').textContent.includes('approved')"); page.wait_for_timeout(700)
+        rec("approving removes that notification, the rest show the new total", tags() == waiting_tags()
+            and all(f"{waiting()} awaiting" in n["body"] for n in notes()), str(notes()))
+        page.evaluate("navigator.serviceWorker.ready.then(r => r.getNotifications()).then(ns => ns.forEach(n => n.close()))")
+        page.evaluate("sync()"); page.wait_for_timeout(1500)
+        rec("swiped away: back (silently) when the app next syncs", tags() == waiting_tags() and all(n["silent"] for n in notes()), str(notes()))
+        page.click(".tabs button[data-page=add]")
+        page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'open-pending' } }))")
+        rec("tapping a notification (app open) shows Pending", page.evaluate("currentPage") == "pending")
+        page.goto(base + "&page=pending"); page.wait_for_selector("#app:not([hidden])"); page.wait_for_timeout(800)
+        rec("tapping a notification (app closed) opens on Pending", page.is_visible("#page-pending") and "page=" not in page.url, page.url)
+        page.click("#menu-btn")
+        rec("menu now offers to turn them off", page.text_content(push_item) == "Turn off notifications")
+        page.click("#menu-btn"); page.wait_for_timeout(250)
+        sign_in("jop")
+        rec("signing out stops pushes and clears notifications", not mock.phones and notes() == [], f"{mock.phones} {notes()}")
+        page.click("#menu-btn")
+        rec("jop isn't offered notifications", page.is_hidden(push_item))
+        page.click("#menu-btn"); page.wait_for_timeout(250)
+        sign_in("nigel"); page.wait_for_timeout(800)
+        rec("nigel signing back in turns them on again", len(mock.phones) == 1 and tags() == waiting_tags(), f"{mock.phones} {tags()}")
+        page.click("#menu-btn"); page.click(push_item); page.wait_for_timeout(1000)
+        rec("turning off stops pushes and clears notifications", not mock.phones and notes() == [], f"{mock.phones} {notes()}")
 
         # Back button: closes menu/dialog/list; from a budget category back to Budget; anywhere else closes the app
         shown = lambda: page.evaluate("currentPage")
